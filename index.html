@@ -1,0 +1,118 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Hackii — OpenSSL RNG (0-9 digit)</title>
+  <style>
+    body { font-family: Inter, system-ui, sans-serif; background:#071023; color:#f0f7fb; padding:18px; }
+    .wrap { max-width:900px; margin:0 auto; }
+    .row { display:flex; gap:12px; flex-wrap:wrap; }
+    .card { background:#0b2233; padding:14px; border-radius:10px; flex:1 1 280px; }
+    h1 { margin:0 0 8px 0; font-size:20px; }
+    .clock { font-size:18px; font-weight:600; }
+    .digit { font-size:72px; font-weight:900; text-align:center; margin-top:10px; color:#4dabf7; }
+    .small { color:#9db5c7; font-size:13px; }
+    pre { background:#021522; padding:8px; border-radius:8px; font-size:12px; overflow:auto; max-height:140px; }
+    #status { margin-top:8px; color:#bfe3ff; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Hackii — OpenSSL RNG (0–9)</h1>
+    <div class="small">Preview appears 40 seconds before each minute; reveal at the minute boundary. Server uses crypto.randomBytes() (OpenSSL) to produce the digit.</div>
+    <div id="status">Connecting…</div>
+    <div style="margin-top:12px;" class="row">
+      <div class="card">
+        <div class="small">US Time (New York)</div>
+        <div id="usClock" class="clock">--:--:--</div>
+        <div class="small">India Time (Kolkata)</div>
+        <div id="inClock" class="clock">--:--:--</div>
+        <div style="margin-top:8px;" class="small" id="nextInfo">Next: —</div>
+      </div>
+
+      <div class="card">
+        <div class="small">Upcoming (preview)</div>
+        <div id="previewDigit" class="digit">-</div>
+        <div class="small" id="previewMeta"></div>
+      </div>
+
+      <div class="card">
+        <div class="small">Current (revealed)</div>
+        <div id="revealDigit" class="digit">-</div>
+        <div class="small" id="revealMeta"></div>
+      </div>
+    </div>
+
+    <h3 style="margin-top:18px;">Raw / Debug</h3>
+    <pre id="raw">waiting for events…</pre>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+
+    const statusEl = document.getElementById('status');
+    const previewDigit = document.getElementById('previewDigit');
+    const revealDigit = document.getElementById('revealDigit');
+    const previewMeta = document.getElementById('previewMeta');
+    const revealMeta = document.getElementById('revealMeta');
+    const raw = document.getElementById('raw');
+    const nextInfo = document.getElementById('nextInfo');
+
+    function fmtZone(now, zone) {
+      return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute:'2-digit', second:'2-digit', hour12:false, timeZone: zone }).format(now);
+    }
+    function updateClocks() {
+      const now = new Date();
+      document.getElementById('usClock').textContent = fmtZone(now, 'America/New_York');
+      document.getElementById('inClock').textContent = fmtZone(now, 'Asia/Kolkata');
+    }
+    setInterval(updateClocks, 1000);
+    updateClocks();
+
+    function setNextInfo(previewAtISO, minuteBoundaryISO) {
+      if (!previewAtISO || !minuteBoundaryISO) {
+        nextInfo.textContent = 'Next: —';
+        return;
+      }
+      const p = new Date(previewAtISO);
+      const m = new Date(minuteBoundaryISO);
+      const now = new Date();
+      let diff = p.getTime() - now.getTime();
+      if (diff < 0) diff = 0;
+      const s = Math.floor(diff/1000)%60;
+      nextInfo.textContent = 'Preview at ' + p.toLocaleString() + ' (in ' + s + 's), reveal at ' + m.toLocaleString();
+    }
+
+    socket.on('connect', ()=> { statusEl.textContent = 'Connected'; });
+    socket.on('disconnect', ()=> { statusEl.textContent = 'Disconnected — attempting reconnect'; });
+
+    socket.on('state', (st) => {
+      raw.textContent = JSON.stringify(st, null, 2);
+      if (st.preview) {
+        previewDigit.textContent = st.preview.digit ?? '-';
+        previewMeta.textContent = 'Preview at ' + st.previewAtISO;
+      }
+      if (st.reveal) {
+        revealDigit.textContent = st.reveal.digit ?? '-';
+        revealMeta.textContent = 'Revealed at ' + st.revealAtISO;
+      }
+      setNextInfo(st.previewAtISO, st.minuteBoundaryISO);
+    });
+
+    socket.on('preview', (data) => {
+      raw.textContent = 'preview event:\n' + JSON.stringify(data, null, 2) + '\n\n' + raw.textContent;
+      previewDigit.textContent = data.digit;
+      previewMeta.textContent = 'hex: ' + (data.hex ? data.hex.slice(0,16) : '') + '...';
+      setNextInfo(data.previewAt, data.minuteBoundary);
+    });
+
+    socket.on('reveal', (data) => {
+      raw.textContent = 'reveal event:\n' + JSON.stringify(data, null, 2) + '\n\n' + raw.textContent;
+      revealDigit.textContent = data.digit;
+      revealMeta.textContent = 'hex: ' + (data.hex ? data.hex.slice(0,16) : '') + '...';
+    });
+  </script>
+</body>
+</html>
